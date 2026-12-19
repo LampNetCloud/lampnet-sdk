@@ -239,7 +239,7 @@ Hướng tích hợp là **client tự niêm** dữ liệu trước khi gửi, b
 
 ---
 
-## 5. SDK di động `lampnet-mobile-sdk` 1.0.0
+## 5. SDK di động `lampnet-mobile-sdk` 2.0.0
 
 ### 5.1 Lấy bản dựng
 
@@ -300,7 +300,7 @@ Hướng tích hợp là **client tự niêm** dữ liệu trước khi gửi, b
 
 | Hàm | Việc làm |
 |---|---|
-| `resolve_uri(uri)` → `UriResolution{data_class, hash}` | Tách một URI LampNet thành cấp dữ liệu (`vault` / `bulk` / `shielded`) và băm 32 byte |
+| `resolve_uri(uri)` → `UriResolution{data_class, hash}` | Tách một URI LampNet thành cấp riêng tư và băm 32 byte. `data_class` mang chữ cũ, đóng băng ở biên FFI để tương thích với app đã phát hành: `vault` = `private`, `bulk` = `public`, `shielded` = `shielded` (mục 4.1) |
 
 ### 5.4 Luồng kết nạp
 
@@ -312,7 +312,7 @@ Hướng tích hợp là **client tự niêm** dữ liệu trước khi gửi, b
    - `bootstrap_did` = `verifier_did`; `challenge_nonce_hex` = `nonce_hex`; `seed_hex` = seed từ kho khoá.
    - `attestation_mode`: `"Hardware"` hoặc `"Software"`.
    - Các trường phần cứng và đo đạc: `hw_model`, `chip_id`, `cpu_cores`, `cpu_score`, `ram_mb`, `disk_gb`, `bandwidth_mbps`, `measured_flops`, `measured_bandwidth_mbps`, `measured_disk_iops`, `s_net`, `s_avail`, `s_energy`, `network_load`.
-   - Bản dựng mới: `gpus` (`List<GpuSpec>`) và `server_attest_ext` (lấy từ `attest_ext` của challenge). Hai trường không có giá trị mặc định nên phải truyền, kể cả khi rỗng. Bản dựng cũ cùng version 1.0.0 không có hai trường này, nên đối chiếu với binding sinh ra từ đúng bản dựng đang dùng.
+   - Bản dựng mới: `gpus` (`List<GpuSpec>`) và `server_attest_ext` (lấy từ `attest_ext` của challenge). Hai trường không có giá trị mặc định nên phải truyền, kể cả khi rỗng. Bản dựng cũ mang version 1.0.0 không có hai trường này, nên đối chiếu với binding sinh ra từ đúng bản dựng đang dùng.
 4. `join_and_contribute(config)` → `JoinOutcome`.
 5. `POST /v1/join/v2/request` với thân là nguyên văn `JoinOutcome.request_json`.
 6. Kiểm lại trạng thái bằng `GET /v1/join/status/:device_pubkey_hex` (header từ `build_join_status_request`).
