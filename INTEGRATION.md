@@ -125,7 +125,7 @@ Tích hợp kết nạp dùng `/v1/join/v2/request`.
 
 ### 2.8 Góp tài nguyên từ điện thoại
 
-Các route `POST` dưới đây đòi chữ ký khoá thiết bị trong thân; `GET /v1/mobile/rewards/:device_pubkey` thì không. App dựng thân bằng các hàm của SDK ở cột cuối.
+Mọi route dưới đây đòi chữ ký khoá thiết bị. Các route `POST` ký trong thân; app dựng thân bằng các hàm của SDK ở cột cuối. `GET /v1/mobile/rewards/:device_pubkey` ký bằng header (đoạn ngay dưới bảng).
 
 | Route | Phương thức | Việc làm | Hàm SDK dựng thân |
 |---|---|---|---|
@@ -136,7 +136,9 @@ Các route `POST` dưới đây đòi chữ ký khoá thiết bị trong thân; 
 | `/v1/mobile/storage/shard/:lease_id` | POST | Tải mảnh được giao | `build_shard_fetch_request` |
 | `/v1/mobile/storage/challenge/:lease_id` | POST | Xin câu hỏi kiểm chứng | `build_audit_challenge_request` |
 | `/v1/mobile/storage/proof` | POST | Nộp lời đáp kiểm chứng | `answer_storage_audit` |
-| `/v1/mobile/rewards/:device_pubkey` | GET | Xem công tích luỹ: `{device_pubkey_hex, units, storage_units, nanothread}`. Khoá chưa có công, kể cả khoá lạ, trả các số `0` | — |
+| `/v1/mobile/rewards/:device_pubkey` | GET | Xem thưởng tích luỹ của chính thiết bị: `{device_pubkey_hex, units, storage_units, nanoring, nanothread, unanchored_nanoring, node_id}` (`nanothread` là tên cũ, cùng giá trị `nanoring`; `unanchored_nanoring` là phần ghi trước khi sổ neo DID, chỉ để hiển thị, không được trả). Nút không giữ mục sổ nào cho khoá này (chưa từng được ghi công ở nút đó, hoặc đã quyết toán hết) ⇒ `404` `{"error":"no_ledger"}`, không trả các số `0` | `build_contribution_query_request("rewards", None, None, None, verifier_did, ts, seed_hex)` → ba header (xem dưới) |
+
+**Ký `GET /v1/mobile/rewards/:device_pubkey`.** Gửi ba header: `X-LampNet-Join-Status-Pubkey` (khoá thiết bị, hex 64, phải trùng `:device_pubkey`), `X-LampNet-Join-Status-Ts` (giây Unix), `X-LampNet-Join-Status-Sig` (Ed25519, hex 128). Byte ký theo miền `lampnet:contribution:query:v1` với view `0x04` và ba cờ tham số đều `0x00`; định dạng đầy đủ ở `docs/superapp-api.md` mục "Sổ công theo thiết bị" của lampnet-hivemind, hàm dựng byte phía node là `lampnet_join::mobile_proto::contribution_query_signing_bytes`. SDK di động dựng sẵn ba giá trị này bằng `build_contribution_query_request(view, from, to, limit, verifier_did, ts, seed_hex)` với `view = "rewards"` và `from`, `to`, `limit` đều `None` (truyền khác `None` ⇒ hàm báo lỗi); hàm trả JSON `{device_pubkey_hex, ts, sig_hex}`, app chuyển sang header. Không dùng `build_join_status_request` thay được: hàm đó ký miền `join:status`. `verifier_did` lấy từ `/v1/join/challenge` của đúng nút được hỏi; chữ ký cho nút A không dùng được ở nút B. Lỗi: thiếu hoặc hỏng header, chữ ký sai, `ts` lệch quá 300 giây ⇒ `401` · khoá ký khác khoá trên đường dẫn ⇒ `403` · khoá trên đường dẫn sai dạng ⇒ `400` · vượt giới hạn theo IP ⇒ `429`. Sổ thưởng là của từng nút; gọi qua cổng cân tải thì chỉ so hai lượt khi `node_id` trùng, và `404` `no_ledger` ở một nút không có nghĩa nút khác cũng không có sổ.
 
 `/v1/mobile/storage/offer` đòi khoá thiết bị đã gắn DID, không thì `403 device_not_bound`. `/v1/mobile/lease` cũng trả `403 device_not_bound` khi node có bộ phân giải theo từng DID và khoá chưa gắn. SDK không gửi bằng chứng DID khi kết nạp, nên phải gọi `/v1/device/register` trước. Trên production, khi nút chưa bật tính năng góp ổ, cả bốn route `/v1/mobile/storage/offer`, `/shard`, `/challenge`, `/proof` đều trả `503`. Ở mọi môi trường, `/v1/mobile/storage/offer` trả `503 no_shard_available` khi nút chưa có mảnh vừa với `requested_bytes`; thử lại sau hoặc đổi nút.
 
@@ -266,6 +268,7 @@ Hướng tích hợp là **client tự niêm** dữ liệu trước khi gửi, b
 | `benchmark_device()` | Đo cấu hình máy, điền các trường đo đạc của `JoinConfig` |
 | `join_and_contribute(config: JoinConfig)` → `JoinOutcome` | Dựng và ký yêu cầu kết nạp, tính kế hoạch góp tài nguyên. Chạy hoàn toàn cục bộ |
 | `build_join_status_request(verifier_did, ts, seed_hex)` | Dựng JSON để app chuyển thành ba header cho `/v1/join/status/:device_pubkey_hex` (mục 3.3) |
+| `build_contribution_query_request(view, from, to, limit, verifier_did, ts, seed_hex)` | Dựng JSON để app chuyển thành ba header cho các route đọc sổ công: `view` là `history`, `summary`, `pending` hoặc `rewards` (mục 2.8). Chỉ `history` nhận `from`/`to`/`limit`. Chỉ có ở bản dựng từ `main` của lampnet-hivemind sau commit `2b3f5d7f` |
 
 **Niêm và mở dữ liệu (MOC)**
 
@@ -345,9 +348,9 @@ Quyết định cuối cùng là phản hồi của `/v1/join/v2/request`, khôn
 
 ## 6. Thưởng
 
-Thưởng cho thiết bị góp tài nguyên tính bằng token **CARP**.
+Thưởng cho thiết bị góp tài nguyên tính bằng token **RING** (trước đây gọi là CARP).
 
-App xem công đã tích luỹ qua `GET /v1/mobile/rewards/:device_pubkey` (các trường `units`, `storage_units`, `nanothread`). Đây là đơn vị **công**, chưa phải số CARP; việc quy đổi và chi trả do hệ thống thưởng thực hiện theo kỳ, không qua API của app.
+App xem công đã tích luỹ qua `GET /v1/mobile/rewards/:device_pubkey` (các trường `units`, `storage_units`, `nanoring`; `nanothread` là tên cũ cùng giá trị). `units` và `storage_units` là đơn vị **công**; `nanoring` là phần thưởng đã quy đổi, chờ chi; việc quy đổi và chi trả do hệ thống thưởng thực hiện theo kỳ, không qua API của app.
 
 ---
 
