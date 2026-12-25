@@ -36,7 +36,7 @@ Xác thực: **Bearer** (mục 3.1). Thân `multipart/form-data`:
 | `file` | có | Nội dung. File rỗng → `400`. |
 | `doc_type` | không | Nhãn loại tài liệu do app đặt. |
 | `redundancy` | không | Mức dư thừa mong muốn; node kẹp vào khoảng cho phép. |
-| `privacy` (hoặc `data_class`) | không | Chỉ `public` được nhận, xem mục 4. `private`, `shielded` → `400 client_encryption_required`; giá trị lạ → `400`. |
+| `privacy` (hoặc `data_class`) | không | Chỉ cấp `Public` được nhận, xem mục 4. `private`, `shielded` → `400 client_encryption_required`; giá trị lạ → `400 invalid_privacy`; giá trị rỗng tính như không gửi. |
 
 **Không gửi mật khẩu.** Request có `password` ở bất kỳ đâu (trường multipart, query, header có tên chứa `password`) nhận `400 password_not_accepted`, kể cả khi giá trị rỗng. Muốn riêng tư thì niêm ở máy người dùng rồi gửi bản đã niêm với `privacy=public` (mục 4.3).
 
@@ -44,7 +44,7 @@ Tham số `?mode=` được bỏ qua: mọi object mới ghi theo chế độ đ
 
 Mặc định node trả CID dạng văn bản thuần. `?format=json` trả JSON; `cid`, `size_bytes`, `k`, `n` luôn có. Các trường `shards_placed_local`, `shards_scheduled_remote`, `shards_confirmed_remote`, `distribution_status`, `distribution_pending_peers`, `distribution_mode`, `distribution_note` có thể vắng: tải lại object đã có thì không có `shards_confirmed_remote`, và không còn peer chờ thì không có `distribution_pending_peers`. `shards_scheduled_remote` là kế hoạch, không phải xác nhận.
 
-Mã lỗi chính: `400` (`missing_file`, `empty_file`, `client_encryption_required`, `password_not_accepted`, cấp riêng tư lạ), `401`/`403` (xác thực), `413` (lỗi đọc thân tải lên, gồm cả vượt trần), `503` (node tạm không kiểm được vé PhoenixKey).
+Mã lỗi chính: `400` (`missing_file`, `empty_file`, `client_encryption_required`, `password_not_accepted`, `invalid_privacy`), `401`/`403` (xác thực), `413` (lỗi đọc thân tải lên, gồm cả vượt trần), `503` (node tạm không kiểm được vé PhoenixKey).
 
 ### 2.3 Phiên tải lên (file lớn, tải tiếp được)
 
@@ -67,13 +67,13 @@ Nếu node chưa cấu hình bộ phân giải DID, `/v1/session/open` trả `50
 
 Cả hai route mở phiên có chung luật:
 
-- `privacy` (hoặc tên cũ `data_class`, chỉ gửi một trong hai) phải là `public`, so khớp chính xác: `PUBLIC` hay ` public` bị từ chối. Thiếu, gửi cả hai, hoặc giá trị lạ → `400 invalid_body`; `private`, `shielded` → `400 client_encryption_required`.
-- Có khoá `password` → `400 password_not_accepted`.
-- Khoá JSON lạ bị từ chối với mã `invalid_json`, không bị bỏ qua.
+- `privacy` (hoặc tên cũ `data_class`, chỉ gửi một trong hai) phải là một giá trị của cấp `Public` (mục 4.1; tích hợp mới dùng `public`), viết thường, không khoảng trắng: `PUBLIC` hay ` public` bị từ chối, dù `/mirage/put` nhận hai dạng này. Thiếu, gửi cả hai, hoặc giá trị lạ → `400 invalid_body`; `private`, `shielded` → `400 client_encryption_required`.
+- Có `password` ở thân, query hoặc header → `400 password_not_accepted`. Luật này áp cho mọi bước của phiên: mở, gửi mảnh và chốt.
+- Khoá JSON lạ bị từ chối với `422 invalid_json`, không bị bỏ qua.
 
 Node không niêm nội dung phiên; muốn riêng tư thì niêm phía máy trước khi tải (mục 4.3). Object tải qua phiên DID hiện chỉ chủ đọc được, dù phiên khai `public`: bản ghi của phiên không mang cấp, và cổng đọc coi thiếu cấp là chặt nhất. Cần ai có CID cũng tải được thì dùng `/mirage/put` (kèm 4 header DID nếu muốn có chủ).
 
-Mã lỗi của phiên: `401` thiếu xác thực · `404` phiên không tồn tại · `403` không phải chủ phiên · `410` phiên quá hạn · `400` offset ngoài phạm vi hoặc băm không khớp · `413` mảnh hoặc tổng dung lượng quá lớn · `409` chốt khi chưa nhận đủ · `402` không đủ số dư dịch vụ · `429` quá nhiều phiên đồng thời · `507` kho tạm đầy.
+Mã lỗi của phiên: `401` thiếu xác thực · `404` phiên không tồn tại · `403` không phải chủ phiên · `410` phiên quá hạn · `400` offset ngoài phạm vi hoặc băm không khớp · `413` mảnh hoặc tổng dung lượng quá lớn · `422` thân JSON sai kiểu hoặc có khoá lạ · `409` chốt khi chưa nhận đủ · `402` không đủ số dư dịch vụ · `429` quá nhiều phiên đồng thời · `507` kho tạm đầy.
 
 ### 2.4 Tải xuống — `GET /<cid>`
 
@@ -175,7 +175,7 @@ Khi node bật cổng PhoenixKey, token là **`app_token` PhoenixKey** dạng JW
 
 Node hiện không kiểm `X-LN-Body-Hash`, `X-LN-Nonce`, `X-LN-Ts`, `X-LN-PoP` ở đường này: chính sách triển khai hiện tắt phép kiểm này. Vé bị lộ có thể dùng lại cho thân khác cho tới khi hết hạn, nên giữ thời hạn vé ngắn.
 
-Thân lỗi là JSON `{"error": "<mã>", "detail": "<câu cho người đọc>"}`, có thêm `retry_after_secs` khi phản hồi có header `Retry-After`. Chỉ rẽ nhánh theo mã HTTP và `error`; câu trong `detail` có thể đổi. Thiếu header `Authorization`, hoặc không phải dạng `Bearer <token>` → `401 unauthorized`; thẻ không khớp → `403 forbidden`. `503` khi cổng cấu hình sai, không lấy được bộ khoá công khai, hoặc không tra được trạng thái vé ở dịch vụ định danh (nếu node bật kiểm thu hồi): đây là lỗi tạm phía node, thử lại sau.
+Thân lỗi là JSON `{"error": "<mã>", "detail": "<câu cho người đọc>"}`, có thêm `retry_after_secs` khi phản hồi có header `Retry-After`. Chỉ rẽ nhánh theo mã HTTP và `error`; câu trong `detail` có thể đổi. Thiếu header `Authorization`, hoặc không phải dạng `Bearer <token>` → `401 unauthorized`; thẻ không khớp → `403 forbidden`. Node bật cổng PhoenixKey trả mã riêng cho từng lý do, ví dụ `401 token_expired`, `401 bad_audience`, `401 replayed_jti`, `403 scope_denied`, `403 token_revoked`. Gặp `token_expired` thì xin vé mới rồi gửi lại; gặp mã chưa biết thì xử theo mã HTTP. `503` khi cổng cấu hình sai, không lấy được bộ khoá công khai, hoặc không tra được trạng thái vé ở dịch vụ định danh (nếu node bật kiểm thu hồi): đây là lỗi tạm phía node, thử lại sau.
 
 ### 3.2 Chữ ký DID (khoá P-256)
 
