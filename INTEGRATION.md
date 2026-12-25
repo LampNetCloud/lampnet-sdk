@@ -67,13 +67,15 @@ Nếu node chưa cấu hình bộ phân giải DID, `/v1/session/open` trả `50
 
 Cả hai route mở phiên có chung luật:
 
-- `privacy` (hoặc tên cũ `data_class`, chỉ gửi một trong hai) phải là một giá trị của cấp `Public` (mục 4.1; tích hợp mới dùng `public`), viết thường, không khoảng trắng: `PUBLIC` hay ` public` bị từ chối, dù `/mirage/put` nhận hai dạng này. Thiếu, gửi cả hai, hoặc giá trị lạ → `400 invalid_body`; `private`, `shielded` → `400 client_encryption_required`.
+- `privacy` (hoặc tên cũ `data_class`, chỉ gửi một trong hai) phải là một giá trị của cấp `Public` (mục 4.1; tích hợp mới dùng `public`), là chuỗi JSON (`"2"`, không phải số `2`), viết thường, không khoảng trắng: `PUBLIC` hay ` public` bị từ chối, dù `/mirage/put` nhận hai dạng này. Thiếu, gửi cả hai, hoặc giá trị lạ → `400 invalid_body`; `private`, `shielded` → `400 client_encryption_required`.
 - Có `password` ở thân, query hoặc header → `400 password_not_accepted`. Luật này áp cho mọi bước của phiên: mở, gửi mảnh và chốt.
-- Khoá JSON lạ bị từ chối với `422 invalid_json`, không bị bỏ qua.
+- Khoá JSON lạ bị từ chối, không bị bỏ qua. Lỗi tách thân luôn có `error` là `invalid_json`, nhưng mã HTTP khác nhau theo route:
+  - `/v1/session/open`: `400` cho mọi lỗi tách thân.
+  - `/mirage/session/open`: `422` khi có khoá lạ, thiếu trường hoặc sai kiểu; `400` khi JSON hỏng cú pháp; `415` khi thiếu `Content-Type: application/json`. Thân được tách trước khi kiểm `password`, nên thân lỗi nhận mã này trước.
 
 Node không niêm nội dung phiên; muốn riêng tư thì niêm phía máy trước khi tải (mục 4.3). Object tải qua phiên DID hiện chỉ chủ đọc được, dù phiên khai `public`: bản ghi của phiên không mang cấp, và cổng đọc coi thiếu cấp là chặt nhất. Cần ai có CID cũng tải được thì dùng `/mirage/put` (kèm 4 header DID nếu muốn có chủ).
 
-Mã lỗi của phiên: `401` thiếu xác thực · `404` phiên không tồn tại · `403` không phải chủ phiên · `410` phiên quá hạn · `400` offset ngoài phạm vi hoặc băm không khớp · `413` mảnh hoặc tổng dung lượng quá lớn · `422` thân JSON sai kiểu hoặc có khoá lạ · `409` chốt khi chưa nhận đủ · `402` không đủ số dư dịch vụ · `429` quá nhiều phiên đồng thời · `507` kho tạm đầy.
+Mã lỗi của phiên: `401` thiếu xác thực · `404` phiên không tồn tại · `403` không phải chủ phiên · `410` phiên quá hạn · `400` offset ngoài phạm vi hoặc băm không khớp · `413` mảnh hoặc tổng dung lượng quá lớn · `400`, `422`, `415` thân JSON lỗi (xem trên) · `409` chốt khi chưa nhận đủ · `402` không đủ số dư dịch vụ · `429` quá nhiều phiên đồng thời · `507` kho tạm đầy.
 
 ### 2.4 Tải xuống — `GET /<cid>`
 
@@ -171,11 +173,11 @@ Khi node bật cổng PhoenixKey, token là **`app_token` PhoenixKey** dạng JW
 - Ghi cần scope `lampnet.write`; token không có scope bị từ chối khi ghi. Scope `lampnet.read` chưa được kiểm.
 - Ghi bắt buộc có `jti`.
 - Xác thực Bearer **không** tạo chủ sở hữu. Object chỉ có chủ khi yêu cầu mang chữ ký DID hợp lệ (mục 3.2): `/mirage/put` kèm 4 header DID, ký trên BLAKE3 của byte trường `file`; hoặc tải qua `/v1/session/open`. Thiếu DID thì object là `legacy:unowned`: ai có CID đều đọc được và không xoá được.
-- Ở `/mirage/put`, node chưa cấu hình bộ phân giải DID thì không kiểm 4 header DID, kể cả khi chữ ký sai. Nút không bật chế độ chặt vẫn nhận tải lên và object thành `legacy:unowned`, không báo lỗi; nút bật chế độ chặt trả `400`, kể cả khi có đủ header. Node đã cấu hình bộ phân giải: thiếu `x-lampnet-did` thì nút chặt trả `400`, nút không chặt ghi `legacy:unowned`; có `x-lampnet-did` mà header còn lại thiếu hoặc sai thì bị từ chối, thường là `401`. Sau khi tải object không công khai, gọi `GET /<cid>` không kèm chứng minh để kiểm: object có chủ phải trả `404`.
+- Ở `/mirage/put`, node chưa cấu hình bộ phân giải DID thì không kiểm 4 header DID, kể cả khi chữ ký sai. Nút không bật chế độ chặt vẫn nhận tải lên và object thành `legacy:unowned`, không báo lỗi; nút bật chế độ chặt trả `400`, kể cả khi có đủ header. Node đã cấu hình bộ phân giải: thiếu `x-lampnet-did` thì nút chặt trả `400`, nút không chặt ghi `legacy:unowned`; có `x-lampnet-did` mà header còn lại thiếu hoặc sai thì bị từ chối, thường là `401`. Muốn kiểm object tải qua phiên DID đã có chủ, gọi `GET /<cid>` không kèm chứng minh: phải trả `404`. Object `public` tải qua `/mirage/put` thì ai có CID cũng tải được, kể cả khi có chủ.
 
 Node hiện không kiểm `X-LN-Body-Hash`, `X-LN-Nonce`, `X-LN-Ts`, `X-LN-PoP` ở đường này: chính sách triển khai hiện tắt phép kiểm này. Vé bị lộ có thể dùng lại cho thân khác cho tới khi hết hạn, nên giữ thời hạn vé ngắn.
 
-Thân lỗi là JSON `{"error": "<mã>", "detail": "<câu cho người đọc>"}`, có thêm `retry_after_secs` khi phản hồi có header `Retry-After`. Chỉ rẽ nhánh theo mã HTTP và `error`; câu trong `detail` có thể đổi. Thiếu header `Authorization`, hoặc không phải dạng `Bearer <token>` → `401 unauthorized`; thẻ không khớp → `403 forbidden`. Node bật cổng PhoenixKey trả mã riêng cho từng lý do, ví dụ `401 token_expired`, `401 bad_audience`, `401 replayed_jti`, `403 scope_denied`, `403 token_revoked`. Gặp `token_expired` thì xin vé mới rồi gửi lại; gặp mã chưa biết thì xử theo mã HTTP. `503` khi cổng cấu hình sai, không lấy được bộ khoá công khai, hoặc không tra được trạng thái vé ở dịch vụ định danh (nếu node bật kiểm thu hồi): đây là lỗi tạm phía node, thử lại sau.
+Thân lỗi là JSON `{"error": "<mã>", "detail": "<câu cho người đọc>"}`, có thêm `retry_after_secs` khi phản hồi có header `Retry-After`. Chỉ rẽ nhánh theo mã HTTP và `error`; câu trong `detail` có thể đổi. Khi cổng PhoenixKey tắt: thiếu header `Authorization`, hoặc không phải dạng `Bearer <token>` → `401 unauthorized`; thẻ không khớp → `403 forbidden`. Node bật cổng PhoenixKey trả mã riêng cho từng lý do, ví dụ `401 missing_auth`, `401 not_bearer`, `401 token_expired`, `401 bad_audience`, `401 replayed_jti`, `403 scope_denied`, `403 token_revoked`. Gặp `token_expired` thì xin vé mới rồi gửi lại; gặp mã chưa biết thì xử theo mã HTTP. `503` khi cổng cấu hình sai, không lấy được bộ khoá công khai, hoặc không tra được trạng thái vé ở dịch vụ định danh (nếu node bật kiểm thu hồi): đây là lỗi tạm phía node, thử lại sau.
 
 ### 3.2 Chữ ký DID (khoá P-256)
 
