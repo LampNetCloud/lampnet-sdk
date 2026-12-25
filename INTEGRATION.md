@@ -36,9 +36,9 @@ Xác thực: **Bearer** (mục 3.1). Thân `multipart/form-data`:
 | `file` | có | Nội dung. File rỗng → `400`. |
 | `doc_type` | không | Nhãn loại tài liệu do app đặt. |
 | `redundancy` | không | Mức dư thừa mong muốn; node kẹp vào khoảng cho phép. |
-| `privacy` (hoặc `data_class`) | không | Chỉ cấp `Public` được nhận, xem mục 4. `private`, `shielded` → `400 client_encryption_required`; giá trị lạ → `400 invalid_privacy`; giá trị rỗng tính như không gửi. |
+| `privacy` (hoặc `data_class`) | không | Chỉ cấp `Public` được nhận, xem mục 4. `private`, `shielded` → `400 client_encryption_required`; giá trị lạ → `400 invalid_privacy`; giá trị rỗng tính như không gửi. Chỉ gửi một trong hai tên: gửi cả hai thì giá trị đứng sau quyết định, không báo lỗi. |
 
-**Không gửi mật khẩu.** Request có `password` ở bất kỳ đâu (trường multipart, query, header có tên chứa `password`) nhận `400 password_not_accepted`, kể cả khi giá trị rỗng. Muốn riêng tư thì niêm ở máy người dùng rồi gửi bản đã niêm với `privacy=public` (mục 4.3).
+**Không gửi mật khẩu.** Request có trường multipart tên `password` (viết thường), khoá query `password` (không phân biệt hoa thường) hoặc header có tên chứa `password` nhận `400 password_not_accepted`, kể cả khi giá trị rỗng. Trường multipart hay query mang tên khác (`user_password`, trường multipart `Password`) bị bỏ qua như trường lạ và request vẫn thành công, nên đừng dựa vào lỗi này để phát hiện mật khẩu bị gửi đi. Muốn riêng tư thì niêm ở máy người dùng rồi gửi bản đã niêm với `privacy=public` (mục 4.3).
 
 Tham số `?mode=` được bỏ qua: mọi object mới ghi theo chế độ đối xứng.
 
@@ -69,9 +69,10 @@ Cả hai route mở phiên có chung luật:
 
 - `privacy` (hoặc tên cũ `data_class`, chỉ gửi một trong hai) phải là một giá trị của cấp `Public` (mục 4.1; tích hợp mới dùng `public`), là chuỗi JSON (`"2"`, không phải số `2`), viết thường, không khoảng trắng: `PUBLIC` hay ` public` bị từ chối, dù `/mirage/put` nhận hai dạng này. Thiếu, gửi cả hai, hoặc giá trị lạ → `400 invalid_body`; `private`, `shielded` → `400 client_encryption_required`.
 - Có `password` ở thân, query hoặc header → `400 password_not_accepted`. Luật này áp cho mọi bước của phiên: mở, gửi mảnh và chốt.
-- Khoá JSON lạ bị từ chối, không bị bỏ qua. Lỗi tách thân luôn có `error` là `invalid_json`, nhưng mã HTTP khác nhau theo route:
-  - `/v1/session/open`: `400` cho mọi lỗi tách thân.
-  - `/mirage/session/open`: `422` khi có khoá lạ, thiếu trường hoặc sai kiểu; `400` khi JSON hỏng cú pháp; `415` khi thiếu `Content-Type: application/json`. Thân được tách trước khi kiểm `password`, nên thân lỗi nhận mã này trước.
+- Khoá JSON lạ bị từ chối, không bị bỏ qua. JSON không tách được thì `error` là `invalid_json`, nhưng mã HTTP khác nhau theo route:
+  - `/v1/session/open`: `400`. JSON được tách sau khi kiểm chữ ký DID, nên chữ ký sai kèm JSON hỏng nhận `401`; khoá `password` trong thân cũng chỉ bị chặn sau bước đó (query và header bị chặn trước).
+  - `/mirage/session/open`: `422` khi có khoá lạ, thiếu `total_size` hoặc sai kiểu (thiếu `privacy` là `400 invalid_body` như trên); `400` khi JSON hỏng cú pháp; `415` khi thiếu `Content-Type: application/json`. Thân được tách trước khi kiểm `password`, nên thân lỗi nhận mã này trước.
+  - Cả hai route: thân vượt trần → `413 payload_too_large`.
 
 Node không niêm nội dung phiên; muốn riêng tư thì niêm phía máy trước khi tải (mục 4.3). Object tải qua phiên DID hiện chỉ chủ đọc được, dù phiên khai `public`: bản ghi của phiên không mang cấp, và cổng đọc coi thiếu cấp là chặt nhất. Cần ai có CID cũng tải được thì dùng `/mirage/put` (kèm 4 header DID nếu muốn có chủ).
 
@@ -247,7 +248,8 @@ Hướng tích hợp là **client tự niêm** dữ liệu trước khi gửi, b
 
 Gửi bản đã niêm với `privacy=public`. Khi đó vẫn lộ:
 
-- **Tên**: `doc_type` nằm trong CID và danh sách `/v1/documents`. Muốn giấu thì để trống `doc_type` và đặt tên phần `file` trung tính (ví dụ `sealed.bin`); tên thật cất bên trong bản niêm.
+- **Tên**: `doc_type` nằm trong CID và danh sách `/v1/documents`. Muốn giấu thì để trống `doc_type`; tên thật cất bên trong bản niêm. Node không lưu tên tệp của phần `file`, nhưng proxy trên đường có thể ghi lại, nên đặt tên trung tính (ví dụ `sealed.bin`).
+- **Kiểu nội dung**: node lưu `Content-Type` của phần `file` (hoặc `content_type` khi mở phiên) và trả lại khi tải xuống. Gửi `application/octet-stream`; kiểu thật truyền vào tham số `content_type` của `moc_seal`.
 - **Bản mã**: với `/mirage/put`, ai có CID đều tải được bản mã. Nếu khoá dẫn từ mật khẩu thì mật khẩu ngắn sẽ bị dò ngoại tuyến; dùng khoá ngẫu nhiên hoặc mật khẩu dài.
 - **Kích thước và thời điểm tải lên.**
 
