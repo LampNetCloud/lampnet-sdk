@@ -36,14 +36,15 @@ Xác thực: **Bearer** (mục 3.1). Thân `multipart/form-data`:
 | `file` | có | Nội dung. File rỗng → `400`. |
 | `doc_type` | không | Nhãn loại tài liệu do app đặt. |
 | `redundancy` | không | Mức dư thừa mong muốn; node kẹp vào khoảng cho phép. |
-| `privacy` (hoặc `data_class`) | không | Cấp riêng tư, xem mục 4. Giá trị lạ → `400`. |
-| `password` | tuỳ cấp | Bắt buộc với cấp niêm nội dung (`private`, `shielded`); thiếu → `400`. |
+| `privacy` (hoặc `data_class`) | không | Chỉ `public` được nhận, xem mục 4. `private`, `shielded` → `400 client_encryption_required`; giá trị lạ → `400`. |
+
+**Không gửi mật khẩu.** Request có `password` ở bất kỳ đâu (trường multipart, query, header có tên chứa `password`) nhận `400 password_not_accepted`, kể cả khi giá trị rỗng. Muốn riêng tư thì niêm ở máy người dùng rồi gửi bản đã niêm với `privacy=public` (mục 4.3).
 
 Tham số `?mode=` được bỏ qua: mọi object mới ghi theo chế độ đối xứng.
 
 Mặc định node trả CID dạng văn bản thuần. `?format=json` trả JSON; `cid`, `size_bytes`, `k`, `n` luôn có. Các trường `shards_placed_local`, `shards_scheduled_remote`, `shards_confirmed_remote`, `distribution_status`, `distribution_pending_peers`, `distribution_mode`, `distribution_note` có thể vắng: tải lại object đã có thì không có `shards_confirmed_remote`, và không còn peer chờ thì không có `distribution_pending_peers`. `shards_scheduled_remote` là kế hoạch, không phải xác nhận.
 
-Mã lỗi chính: `400` (thiếu file, file rỗng, cấp riêng tư sai, thiếu mật khẩu), `401`/`403` (xác thực), `413` (lỗi đọc thân tải lên, gồm cả vượt trần), `503` (node tạm không kiểm được vé PhoenixKey).
+Mã lỗi chính: `400` (`missing_file`, `empty_file`, `client_encryption_required`, `password_not_accepted`, cấp riêng tư lạ), `401`/`403` (xác thực), `413` (lỗi đọc thân tải lên, gồm cả vượt trần), `503` (node tạm không kiểm được vé PhoenixKey).
 
 ### 2.3 Phiên tải lên (file lớn, tải tiếp được)
 
@@ -58,13 +59,19 @@ Có hai cách mở phiên, sau đó dùng chung các bước gửi mảnh và ch
 | `/mirage/session/:sid` | GET | Chủ phiên | Xem trạng thái phiên |
 | `/mirage/session/:sid` | DELETE | Chủ phiên | Huỷ phiên |
 
-`/mirage/session/open` nhận JSON có `total_size` bắt buộc; các trường tuỳ chọn gồm `doc_type`, `content_type`, `device_class`, `storage_class`, `bandwidth_bps`, `latency_ms`, `retention_days`, `redundancy`, `magic_balance`. `total_size = 0` → `400`.
+`/mirage/session/open` nhận JSON có `total_size` và `privacy` bắt buộc; các trường tuỳ chọn gồm `doc_type`, `content_type`, `device_class`, `storage_class`, `bandwidth_bps`, `latency_ms`, `retention_days`, `redundancy`, `magic_balance`. `total_size = 0` → `400`.
 
-`/v1/session/open` nhận JSON `{total_len, bucket, n_chunks, content_type, doc_type}` và trả `{session_id, session_cap, expires_at, cap_exp, shard_size, thread_count, per_shard_ceiling}`. Các request tiếp theo của phiên gắn `session_cap` vào header `x-lampnet-session-cap`. Cap sống tối đa 10 phút, trong khi phiên sống 2 giờ (trần 12 giờ), và không có đường gia hạn cap: quá 10 phút thì mảnh và lệnh chốt trả `401`, phải mở phiên mới. Mỗi mảnh không vượt `per_shard_ceiling` (trần cứng 16 MB).
+`/v1/session/open` nhận JSON `{total_len, privacy, bucket, n_chunks, content_type, doc_type}` (`total_len` và `privacy` bắt buộc) và trả `{session_id, session_cap, expires_at, cap_exp, shard_size, thread_count, per_shard_ceiling}`. Các request tiếp theo của phiên gắn `session_cap` vào header `x-lampnet-session-cap`. Cap sống tối đa 10 phút, trong khi phiên sống 2 giờ (trần 12 giờ), và không có đường gia hạn cap: quá 10 phút thì mảnh và lệnh chốt trả `401`, phải mở phiên mới. Mỗi mảnh không vượt `per_shard_ceiling` (trần cứng 16 MB).
 
 Nếu node chưa cấu hình bộ phân giải DID, `/v1/session/open` trả `503`.
 
-Phiên tải lên không có trường `privacy` hay `password`, và node không niêm nội dung phiên. Muốn riêng tư thì niêm phía máy trước khi tải. Object qua phiên DID mà thiếu cấp được cổng đọc coi là chặt nhất: chỉ chủ đọc được.
+Cả hai route mở phiên có chung luật:
+
+- `privacy` (hoặc tên cũ `data_class`, chỉ gửi một trong hai) phải là `public`, so khớp chính xác: `PUBLIC` hay ` public` bị từ chối. Thiếu, gửi cả hai, hoặc giá trị lạ → `400 invalid_body`; `private`, `shielded` → `400 client_encryption_required`.
+- Có khoá `password` → `400 password_not_accepted`.
+- Khoá JSON lạ bị từ chối với mã `invalid_json`, không bị bỏ qua.
+
+Node không niêm nội dung phiên; muốn riêng tư thì niêm phía máy trước khi tải (mục 4.3). Object tải qua phiên DID hiện chỉ chủ đọc được, dù phiên khai `public`: bản ghi của phiên không mang cấp, và cổng đọc coi thiếu cấp là chặt nhất. Cần ai có CID cũng tải được thì dùng `/mirage/put` (kèm 4 header DID nếu muốn có chủ).
 
 Mã lỗi của phiên: `401` thiếu xác thực · `404` phiên không tồn tại · `403` không phải chủ phiên · `410` phiên quá hạn · `400` offset ngoài phạm vi hoặc băm không khớp · `413` mảnh hoặc tổng dung lượng quá lớn · `409` chốt khi chưa nhận đủ · `402` không đủ số dư dịch vụ · `429` quá nhiều phiên đồng thời · `507` kho tạm đầy.
 
@@ -76,7 +83,7 @@ Node phục vụ tệp tĩnh trước; đường dẫn không khớp tệp tĩnh
 - Object có chủ cấp khác, hoặc bản ghi thiếu cấp: phải chứng minh DID của chủ (mục 3.2). Không gửi chứng minh → `404`, cùng mã với CID không tồn tại. Chữ ký DID sai → `401`. Node không đọc được sổ chủ → `503`.
 - Object không có chủ (`legacy:unowned`): ai có CID đều tải được.
 - CID sai định dạng → `404`. Vượt giới hạn tần suất → `429` kèm `Retry-After`.
-- Object do node niêm (cấp `private` hoặc `shielded`, tải lên kèm `password`): node trả bản đã niêm. Cấp `public` kèm `password` thì node bỏ qua mật khẩu và lưu bản rõ, không báo lỗi. SDK di động không có hàm mở bản này, định dạng phong bì không được đặc tả, và `moc_open` không đọc được. App cần đọc lại trên điện thoại thì tự niêm bằng `moc_*` (mục 4.3) trước khi tải lên.
+- Object cũ do node niêm (tải lên kèm `password` khi node còn nhận mật khẩu): node trả bản đã niêm. SDK di động không có hàm mở bản này, định dạng phong bì không được đặc tả, và `moc_open` không đọc được. Tải lên mới thì client tự niêm (mục 4.3).
 
 Quyền đọc theo cấp riêng tư đã chạy ở node. Scope `lampnet.read` chưa được kiểm ở đường đọc.
 
@@ -168,7 +175,7 @@ Khi node bật cổng PhoenixKey, token là **`app_token` PhoenixKey** dạng JW
 
 Node hiện không kiểm `X-LN-Body-Hash`, `X-LN-Nonce`, `X-LN-Ts`, `X-LN-PoP` ở đường này: chính sách triển khai hiện tắt phép kiểm này. Vé bị lộ có thể dùng lại cho thân khác cho tới khi hết hạn, nên giữ thời hạn vé ngắn.
 
-Lỗi là văn bản thuần, không có mã chữ: `401 Missing Authorization header` · `401 Expected `Bearer <token>` scheme` · `403 Invalid token`. Khi cổng bật, vé kiểm hỏng trả thân `"<mã>: <mô tả>"` với status theo lỗi; `503` khi cổng cấu hình sai, không lấy được bộ khoá công khai, hoặc không tra được trạng thái vé ở dịch vụ định danh (nếu node bật kiểm thu hồi): đây là lỗi tạm phía node, thử lại sau.
+Thân lỗi là JSON `{"error": "<mã>", "detail": "<câu cho người đọc>"}`, có thêm `retry_after_secs` khi phản hồi có header `Retry-After`. Chỉ rẽ nhánh theo mã HTTP và `error`; câu trong `detail` có thể đổi. Thiếu header `Authorization`, hoặc không phải dạng `Bearer <token>` → `401 unauthorized`; thẻ không khớp → `403 forbidden`. `503` khi cổng cấu hình sai, không lấy được bộ khoá công khai, hoặc không tra được trạng thái vé ở dịch vụ định danh (nếu node bật kiểm thu hồi): đây là lỗi tạm phía node, thử lại sau.
 
 ### 3.2 Chữ ký DID (khoá P-256)
 
@@ -218,23 +225,29 @@ Khoá thiết bị là khoá Ed25519 dẫn từ seed thiết bị (mục 5.2).
 
 ### 4.1 Ba cấp
 
-| Cấp | Giá trị chấp nhận | Nội dung | Tên tài liệu |
+Node chỉ nhận tải lên ở cấp `Public`. Nó không nhận mật khẩu và không niêm hộ; việc niêm làm ở máy người dùng (mục 4.3).
+
+| Cấp | Giá trị | Tải lên mới | Object cũ ở cấp này |
 |---|---|---|---|
-| `Public` | `public`, `bulk`, `2`, `0x02` | Không mã hoá | Công khai |
-| `Private` | `private`, `vault`, `1`, `0x01` | Niêm bằng khoá dẫn từ mật khẩu | Vẫn công khai |
-| `Shielded` | `shielded`, `4`, `0x04` | Niêm | Giấu khỏi CID và sổ đăng ký |
+| `Public` | `public`, `bulk`, `2`, `0x02` | Nhận. Node lưu đúng byte client gửi; tên trong `doc_type` công khai | Nội dung và tên công khai |
+| `Private` | `private`, `vault`, `1`, `0x01` | `400 client_encryption_required` | Nội dung do node niêm, tên công khai |
+| `Shielded` | `shielded`, `4`, `0x04` | `400 client_encryption_required` | Nội dung do node niêm, tên không vào CID và sổ đăng ký |
 
-Hai cấp niêm nội dung (`Private`, `Shielded`) bắt buộc có `password` khi tải lên. Độ an toàn của bản niêm phụ thuộc vào mật khẩu: dùng mật khẩu mạnh, sinh ngẫu nhiên, hoặc tự niêm phía client (mục 4.3).
-
-`vault` và `bulk` là tên cũ, vẫn được nhận để tương thích; tích hợp mới dùng `public` / `private` / `shielded`. Mọi dữ liệu đi **cùng một đường**, chỉ khác cấp riêng tư — không có kho riêng cho từng loại.
+`vault` và `bulk` là tên cũ, vẫn được nhận để tương thích; tích hợp mới dùng `public`. Mọi dữ liệu đi **cùng một đường**, chỉ khác cấp riêng tư — không có kho riêng cho từng loại.
 
 ### 4.2 Khi client không nói gì
 
-Không có trường `privacy`: có gửi `password` thì object là `Private`, không gửi thì là `Public`. Nên luôn ghi rõ `privacy` để không phụ thuộc mặc định.
+`/mirage/put` không có trường `privacy` thì object là `Public`: gửi bản rõ là ai có CID cũng đọc được. Hai route mở phiên thì từ chối `400 invalid_body` khi thiếu. Nên luôn ghi rõ `privacy=public` và tự niêm trước khi gửi nếu dữ liệu riêng tư.
 
 ### 4.3 Niêm phía client
 
 Hướng tích hợp là **client tự niêm** dữ liệu trước khi gửi, bằng các hàm `moc_*` của SDK di động (mục 5.3), hoặc thư viện Rust tương đương do đội LampNet cấp. Khoá nội dung sinh và giữ ở client; muốn chia sẻ thì bọc khoá cho khoá công khai của người nhận (`moc_wrap_key`). Gateway không giữ khoá chủ để dẫn khoá cho người dùng.
+
+Gửi bản đã niêm với `privacy=public`. Khi đó vẫn lộ:
+
+- **Tên**: `doc_type` nằm trong CID và danh sách `/v1/documents`. Muốn giấu thì để trống `doc_type` và đặt tên phần `file` trung tính (ví dụ `sealed.bin`); tên thật cất bên trong bản niêm.
+- **Bản mã**: với `/mirage/put`, ai có CID đều tải được bản mã. Nếu khoá dẫn từ mật khẩu thì mật khẩu ngắn sẽ bị dò ngoại tuyến; dùng khoá ngẫu nhiên hoặc mật khẩu dài.
+- **Kích thước và thời điểm tải lên.**
 
 **Đang làm:**
 - Node tiếp nhận object đã niêm theo định dạng MOC. Hiện node chưa tính CID theo định dạng MOC, nên CID do `moc_cid` tính **không trùng** CID node trả về. App phải dùng CID node trả để tải xuống.
